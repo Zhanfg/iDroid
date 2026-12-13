@@ -3,6 +3,12 @@ package dev.idroid.panel;
 
 /** One byte per guest check, in order: en0, DNS, HTTPS. A failed lookup skips HTTPS. */
 final class NetworkReport {
+    static String hostDetails(String before, String after, long elapsed) {
+        return "\n\nHost before:\n" + before + "\nHost after:\n" + after
+                + "\nobserved_host_state_changed=" + !before.equals(after)
+                + "\nelapsed_ms=" + elapsed;
+    }
+
     static boolean complete(byte[] codes, int n) {
         return n == 3 || (n == 2 && codes[1] != '+') || (n == 1 && codes[0] == 'B');
     }
