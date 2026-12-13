@@ -21,4 +21,5 @@
     <string name="net_skipped">未测试</string>
     <string name="net_http">已连接，服务器返回非 2xx 状态码</string>
     <string name="net_tls">TLS 或证书错误</string>
+    <string name="net_copy_report">复制报告</string>
 </resources>

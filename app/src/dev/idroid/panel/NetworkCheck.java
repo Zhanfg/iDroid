@@ -4,8 +4,17 @@ package dev.idroid.panel;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
+import android.net.Network;
+import android.net.LinkProperties;
+import android.net.LinkAddress;
+import android.net.RouteInfo;
+import android.os.Build;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -49,6 +58,59 @@ final class NetworkCheck {
         return c.getString(R.string.net_host, androidNetwork(c)) + "\n\n";
     }
 
+    // Report only capabilities and counts, never addresses, network names or DNS hostnames.
+    private static String snapshot(Context c) {
+        try {
+            ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
+            if (cm == null) return "host=unknown";
+            Network network = cm.getActiveNetwork();
+            if (network == null) return "host=offline";
+            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            LinkProperties link = cm.getLinkProperties(network);
+            StringBuilder out = new StringBuilder();
+            if (caps != null) {
+                out.append("wifi=").append(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+                   .append(" cellular=").append(caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))
+                   .append(" vpn=").append(caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+                   .append(" ethernet=").append(caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                   .append(" internet=").append(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+                   .append(" validated=").append(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                   .append(" captive=").append(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL));
+            } else out.append("capabilities=unknown");
+            if (link == null) return out.append("\nlink=unknown").toString();
+            int v4 = 0, v6 = 0, dns4 = 0, dns6 = 0;
+            boolean route4 = false, route6 = false;
+            for (LinkAddress address : link.getLinkAddresses()) {
+                if (address.getAddress() instanceof Inet4Address) v4++;
+                else if (address.getAddress() instanceof Inet6Address) v6++;
+            }
+            for (RouteInfo route : link.getRoutes()) {
+                if (!route.isDefaultRoute()) continue;
+                if (route.getDestination().getAddress() instanceof Inet4Address) route4 = true;
+                else if (route.getDestination().getAddress() instanceof Inet6Address) route6 = true;
+            }
+            for (java.net.InetAddress address : link.getDnsServers()) {
+                if (address instanceof Inet4Address) dns4++;
+                else if (address instanceof Inet6Address) dns6++;
+            }
+            out.append("\naddresses_v4=").append(v4).append(" addresses_v6=").append(v6)
+               .append(" default_v4=").append(route4).append(" default_v6=").append(route6)
+               .append(" dns_v4=").append(dns4).append(" dns_v6=").append(dns6);
+            if (Build.VERSION.SDK_INT >= 28)
+                out.append(" private_dns_active=").append(link.isPrivateDnsActive())
+                   .append(" private_dns_hostname_present=").append(link.getPrivateDnsServerName() != null);
+            if (!network.equals(cm.getActiveNetwork())) out.append("\nnetwork_changed_during_snapshot=true");
+            return out.toString();
+        } catch (RuntimeException e) {
+            return "host=unknown";
+        }
+    }
+
+    private static void copy(Context c, String message) {
+        ClipboardManager clipboard = c.getSystemService(ClipboardManager.class);
+        if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("iDroid network diagnostics", message));
+    }
+
     static void show(Activity a, Device device) {
         if (current != null && current.unseen == null) {
             current.observe(a);
@@ -57,7 +119,9 @@ final class NetworkCheck {
         AlertDialog.Builder dialog = new AlertDialog.Builder(a).setTitle(R.string.net_check)
                 .setNegativeButton(android.R.string.cancel, null);
         if (current != null && current.device == device) {
-            dialog.setMessage(a.getString(R.string.net_previous, current.unseen)).show();
+            String previous = current.unseen;
+            dialog.setMessage(a.getString(R.string.net_previous, previous))
+                    .setNeutralButton(R.string.net_copy_report, (d, w) -> copy(a, previous)).show();
             current = null;
             return;
         }
@@ -72,7 +136,9 @@ final class NetworkCheck {
     private void observe(Activity a) {
         AlertDialog dialog = new AlertDialog.Builder(a).setTitle(R.string.net_check)
                 .setMessage(host(a) + a.getString(R.string.net_in_progress, device.system))
+                .setNeutralButton(R.string.net_copy_report, null)
                 .setPositiveButton(android.R.string.ok, null).show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
         dialog.setOwnerActivity(a);
         dialogs.add(new WeakReference<>(dialog));
     }
@@ -89,14 +155,18 @@ final class NetworkCheck {
 
     private void start(Context app) {
         new Thread(() -> {
+            String before = snapshot(app);
+            long started = SystemClock.elapsedRealtime();
             String result;
             try {
                 result = check(app, device);
             } catch (IOException | ErrnoException | RuntimeException e) {
                 result = app.getString(R.string.net_unavailable);
             }
-            String guest = result;
-            new Handler(Looper.getMainLooper()).post(() -> finish(host(app) + guest));
+            String after = snapshot(app);
+            long elapsed = SystemClock.elapsedRealtime() - started;
+            String message = host(app) + result + NetworkReport.hostDetails(before, after, elapsed);
+            new Handler(Looper.getMainLooper()).post(() -> finish(message));
         }, "guest network check").start();
     }
 
@@ -108,6 +178,8 @@ final class NetworkCheck {
             Activity a = dialog.getOwnerActivity();
             if (a == null || a.isDestroyed() || a.isFinishing()) continue;
             dialog.setMessage(message);
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> copy(a, message));
             shown = true;
         }
         dialogs.clear();

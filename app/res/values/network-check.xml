@@ -21,4 +21,5 @@
     <string name="net_skipped">Not tested</string>
     <string name="net_http">Connected, server returned a non-2xx status</string>
     <string name="net_tls">TLS or certificate error</string>
+    <string name="net_copy_report">Copy report</string>
 </resources>

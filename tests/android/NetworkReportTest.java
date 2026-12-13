@@ -22,6 +22,12 @@ public final class NetworkReportTest {
             check(result, true, result);
         for (String invalid : new String[]{"+-+", "+T+", "++X", "123"})
             check(invalid, true, null);
+        String same = NetworkReport.hostDetails("wifi=true", "wifi=true", 12);
+        if (!same.contains("observed_host_state_changed=false") || !same.endsWith("elapsed_ms=12"))
+            throw new AssertionError(same);
+        String changed = NetworkReport.hostDetails("wifi=true", "vpn=true", 34);
+        if (!changed.contains("observed_host_state_changed=true") || !changed.contains("Host after:\nvpn=true"))
+            throw new AssertionError(changed);
         System.out.println("Guest network reports passed");
     }
 }
